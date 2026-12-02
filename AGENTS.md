@@ -13,16 +13,18 @@ UTILISER UNIQUEMENT DES COMPOSANTS SERVER PAS DAPI LOCALE
 
 # AbsenceIUT — consignes du projet
 
-Application de gestion des absences construite avec Next.js App Router, React, TypeScript, Tailwind CSS, Auth.js et MySQL (`mysql2`). La version Next.js résolue dans `pnpm-lock.yaml` est 16.4.6.
+Application de gestion des absences construite avec Next.js App Router, React, TypeScript, Tailwind CSS, Auth.js et Supabase PostgreSQL. La version Next.js résolue dans `pnpm-lock.yaml` est 16.4.6.
+
+La base de données est Supabase PostgreSQL, accédée côté serveur avec `pg` et le pool partagé défini dans `app/lib/db.ts`, configuré par `DATABASE_URL`. Les requêtes métier utilisent les paramètres PostgreSQL positionnels (`$1`, `$2`, etc.). Vérifier le code et le schéma Supabase réellement disponibles avant toute modification ; ne pas inventer de tables ou de colonnes.
 
 ## Architecture
 
-- `app/` contient les routes, layouts et composants d'interface.
-- `app/lib/data.ts` lit les données directement depuis MySQL via `app/lib/db.ts`.
+- `app/login/page.tsx` contient la connexion temporaire par e-mail ; `app/saisie-absences/page.tsx` prend l'identité depuis la session et affiche le cours actuel et ses élèves. `/` redirige vers `/login`.
+- `app/lib/attendance-data.ts` lit les classes et élèves ; `app/lib/schedule.ts` lit les flux ICS ; `app/lib/db.ts` expose le pool PostgreSQL serveur partagé.
 - `app/lib/actions.ts` contient les mutations sous forme de Server Actions.
 - `auth.ts` configure Auth.js et l'authentification des enseignants ; `proxy.ts` protège les routes.
 - Certaines données de calendrier proviennent d'un flux ICS externe ; elles doivent être récupérées à nouveau à chaque accès à la page qui les affiche.
-- Le domaine métier est celui des absences, étudiants, groupes, cours et enseignants. Ne pas reprendre les concepts « invoices/customers » du modèle de démonstration sans vérifier leur équivalent métier.
+- Le domaine métier est celui des absences, étudiants, groupes, cours et enseignants. Ne pas réintroduire les écrans de démonstration du starter (dashboard, invoices, customers) sans besoin métier explicite.
 
 ## Contraintes non négociables
 
@@ -30,22 +32,29 @@ Application de gestion des absences construite avec Next.js App Router, React, T
 - Ne créer aucune API locale : pas de `app/api/`, de Route Handler `route.ts`, d'endpoint REST interne ni d'appel HTTP vers l'application elle-même. Lire les données directement depuis leur source dans les Server Components.
 - Pour les données ICS, appeler la source externe depuis le serveur à chaque requête de page avec `fetch(..., { cache: 'no-store' })`. Ne pas utiliser de cache persistant, de durée de revalidation ou de génération statique pour ces données. Si une navigation par lien risque de réutiliser un résultat préchargé, désactiver son préchargement avec `prefetch={false}` après vérification de la documentation Next.js installée.
 - Pour les écritures, utiliser une Server Action existante ou en ajouter une dans `app/lib/actions.ts`, appelée par un formulaire HTML via `action`. Ne pas remplacer cette architecture par une API locale.
-- Toute Server Action vérifie l'authentification et l'autorisation, valide les entrées avec Zod et utilise des requêtes MySQL paramétrées. Ne jamais faire confiance aux valeurs du formulaire ou à un identifiant fourni par le client.
+- Toute Server Action vérifie l'authentification et l'autorisation, valide les entrées avec Zod et utilise l'accès Supabase/PostgreSQL établi dans le projet sans concaténer de valeurs utilisateur dans une requête. Ne jamais faire confiance aux valeurs du formulaire ou à un identifiant fourni par le client.
 - Garder l'accès à la base, les secrets et la logique d'authentification côté serveur. Ne jamais ajouter de secret dans le dépôt ou dans un fichier de configuration d'agent versionné.
 - Traiter l'URL ICS comme une donnée potentiellement secrète : la lire depuis une variable d'environnement serveur, jamais depuis `NEXT_PUBLIC_*`, ne pas la transmettre aux composants client et ne pas la journaliser. En cas d'échec du flux, ne pas masquer l'erreur en servant silencieusement une ancienne copie.
-- Respecter le schéma MySQL existant ; ne pas inventer de table ou de colonne. Vérifier les définitions et requêtes existantes avant de modifier le modèle de données.
+- Respecter le schéma Supabase PostgreSQL réellement déployé ; ne pas inventer de table, colonne, relation ou politique RLS. Vérifier le schéma et les conventions d'accès existants avant de modifier les données.
+- Ne pas remplacer Auth.js par Supabase Auth ni supposer que l'identité Auth.js est automatiquement disponible dans les politiques RLS. Vérifier explicitement l'intégration d'authentification et d'autorisation retenue.
+- Activer et vérifier les politiques RLS et les privilèges minimaux pour toute table exposée par la Supabase Data API. Les clés `service_role`/`secret` contournant RLS restent exclusivement côté serveur et ne sont utilisées que si l'architecture existante l'exige.
 - Préserver les erreurs utiles, les types stricts et le périmètre demandé. Ne pas masquer les erreurs par des valeurs de repli silencieuses.
 
 ## Documentation Next.js
 
 Avant d'utiliser ou modifier une API Next.js, consulter la documentation installée correspondant au projet sous `node_modules/next/dist/docs/`. La documentation en ligne ou les connaissances du modèle ne remplacent pas cette version locale. Context7 peut compléter cette vérification pour les bibliothèques et leur version exacte.
 
+## Documentation Supabase
+
+- Utiliser la documentation officielle Supabase correspondant au mode d'accès réellement choisi : [Next.js](https://supabase.com/docs/guides/getting-started/quickstarts/nextjs), [sécurisation des données et RLS](https://supabase.com/docs/guides/database/secure-data), [connexions PostgreSQL et poolers](https://supabase.com/docs/guides/database/connecting-to-postgres).
+- L'accès actuel utilise une connexion PostgreSQL directe avec `pg`, pas la Supabase Data API ni `@supabase/ssr`. Le schéma n'est pas versionné intégralement ; vérifier le schéma Supabase réel avant de modifier les requêtes ou les contraintes.
+
 ## Hébergement et déploiement Vercel
 
 - Le projet est hébergé sur Vercel avec les déploiements Git automatiques : chaque push peut lancer un déploiement Preview ; un push sur la branche de production peut mettre le site en production. Ne jamais pousser ni déclencher un déploiement sans demande explicite.
-- Configurer `DATABASE_URL`, `AUTH_SECRET` et l'URL privée du flux ICS dans les variables d'environnement du projet Vercel pour les environnements concernés. `app/lib/db.ts` exige `DATABASE_URL` dès son chargement ; vérifier que la variable est disponible pendant le build et à l'exécution. Les changements de variables Vercel s'appliquent aux nouveaux déploiements.
+- Configurer les variables Supabase réellement requises par le client serveur choisi, `AUTH_SECRET` et l'URL privée du flux ICS dans Vercel pour les environnements concernés. Ne pas supposer que `DATABASE_URL`, `SUPABASE_URL`, la clé publishable/anon ou la clé `service_role` sont interchangeables ; vérifier le code d'intégration et garder toute clé secrète côté serveur.
 - Garder les secrets dans Vercel et dans un `.env.local` non versionné pour le développement local ; ne pas les écrire dans le code, `vercel.json`, les logs ou la configuration des agents.
-- Réutiliser le pool `mysql2` existant dans `app/lib/db.ts` ; ne pas créer un pool par requête. Les instances Vercel pouvant fonctionner séparément et se multiplier, tenir compte des limites de connexions et de l'accès réseau du serveur MySQL avant de modifier cette configuration.
+- Pour un accès PostgreSQL direct depuis les fonctions serverless Vercel, choisir le mode de connexion Supabase adapté, généralement le pooler en mode transaction ; ne pas créer un pool par requête. Vérifier les limites de connexions et les contraintes du driver (notamment les connexions préparées) dans la documentation Supabase avant de choisir le pooler.
 - Avant tout changement destiné au déploiement, exécuter les vérifications disponibles et distinguer clairement un déploiement Preview d'une mise en production. Ne jamais affirmer qu'un push est sans effet opérationnel.
 
 ## Commandes

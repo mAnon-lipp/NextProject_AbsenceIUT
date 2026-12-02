@@ -3,94 +3,108 @@
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { auth, signIn } from '@/auth';
+import { auth, signIn, signOut } from '@/auth';
 import { AuthError } from 'next-auth';
 import { db } from './db';
+import { fetchCurrentClasses } from './attendance-data';
 
-const FormSchema = z.object({
-  id: z.coerce.number().int().positive().optional(),
+const CreateAbsenceSchema = z.object({
   studentId: z.coerce.number().int().positive(),
-  courseId: z.coerce.number().int().positive(),
   status: z.enum(['ABSENT', 'RETARD', 'JUSTIFIE']),
   motif: z.string().max(255).nullable(),
 });
 
-async function requireAuthentication() {
+async function requireTeacherEmail(): Promise<string> {
   const session = await auth();
-  if (!session?.user) {
+  const parsedEmail = z.string().email().safeParse(session?.user?.email);
+
+  if (!parsedEmail.success) {
     throw new Error('Unauthorized');
   }
+
+  return parsedEmail.data;
 }
 
-export async function createInvoice(formData: FormData): Promise<void> {
-  await requireAuthentication();
-  const values = FormSchema.omit({ id: true }).parse({
+export async function createAbsence(formData: FormData): Promise<void> {
+  const teacherEmail = await requireTeacherEmail();
+
+  const values = CreateAbsenceSchema.parse({
     studentId: formData.get('studentId'),
-    courseId: formData.get('courseId'),
     status: formData.get('status'),
     motif: formData.get('motif') || null,
   });
 
+  const currentClasses = await fetchCurrentClasses(teacherEmail);
+  if (currentClasses.length === 0) {
+    throw new Error('The teacher has no current course.');
+  }
+
+  const studentIsInCurrentClass = await Promise.all(
+    currentClasses.map(async (currentClass) => {
+      const students = await db.query(
+        `SELECT 1
+         FROM eleve e
+         JOIN groupe g ON g.id = e.groupe_id
+         WHERE e.id = $1 AND g.groupe = $2`,
+        [values.studentId, currentClass.groupName],
+      );
+      return students.rows.length > 0;
+    }),
+  );
+
+  if (!studentIsInCurrentClass.some(Boolean)) {
+    throw new Error("The selected student is not in the teacher's current class.");
+  }
+
   try {
     await db.query(
-      'INSERT INTO absence (eleve_id, cours_id, statut, motif) VALUES (?, ?, ?, ?)',
-      [values.studentId, values.courseId, values.status, values.motif],
+      'INSERT INTO absence (eleve_id, statut, motif) VALUES ($1, $2, $3)',
+      [values.studentId, values.status, values.motif],
     );
   } catch (error) {
     console.error('Database Error:', error);
     throw new Error('Database Error: Failed to create absence.', { cause: error });
   }
 
-  revalidatePath('/dashboard/invoices');
-  redirect('/dashboard/invoices');
+  revalidatePath('/saisie-absences');
+  redirect('/saisie-absences');
 }
 
-export async function updateInvoice(id: string, formData: FormData): Promise<void> {
-  await requireAuthentication();
-  const values = FormSchema.omit({ id: true }).parse({
-    studentId: formData.get('studentId'),
-    courseId: formData.get('courseId'),
-    status: formData.get('status'),
-    motif: formData.get('motif') || null,
-  });
+export async function authenticate(formData: FormData): Promise<void> {
+  const parsedCredentials = z
+    .object({
+      email: z.string().trim().email(),
+    })
+    .safeParse({
+      email: formData.get('email'),
+    });
 
-  try {
-    await db.query(
-      'UPDATE absence SET eleve_id = ?, cours_id = ?, statut = ?, motif = ? WHERE id = ?',
-      [values.studentId, values.courseId, values.status, values.motif, id],
-    );
-  } catch (error) {
-    console.error('Database Error:', error);
-    throw new Error('Database Error: Failed to update absence.', { cause: error });
+  if (!parsedCredentials.success) {
+    redirect('/login?error=credentials');
   }
 
-  revalidatePath('/dashboard/invoices');
-  redirect('/dashboard/invoices');
-}
-
-export async function deleteInvoice(id: string): Promise<void> {
-  await requireAuthentication();
   try {
-    await db.query('DELETE FROM absence WHERE id = ?', [id]);
-  } catch (error) {
-    console.error('Database Error:', error);
-    throw new Error('Database Error: Failed to delete absence.', { cause: error });
-  }
-  revalidatePath('/dashboard/invoices');
-}
-
-export async function authenticate(
-  prevState: string | undefined,
-  formData: FormData,
-) {
-  try {
-    await signIn('credentials', formData);
+    await signIn('credentials', {
+      ...parsedCredentials.data,
+      redirectTo: '/saisie-absences',
+    });
   } catch (error) {
     if (error instanceof AuthError) {
-      return error.type === 'CredentialsSignin'
-        ? 'Invalid credentials.'
-        : 'Something went wrong.';
+      redirect(
+        error.type === 'CredentialsSignin'
+          ? '/login?error=credentials'
+          : '/login?error=auth',
+      );
     }
     throw error;
   }
+}
+
+export async function logout(): Promise<void> {
+  const session = await auth();
+  if (!session?.user) {
+    throw new Error('Unauthorized');
+  }
+
+  await signOut({ redirectTo: '/login' });
 }

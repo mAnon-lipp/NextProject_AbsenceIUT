@@ -1,28 +1,34 @@
-import mysql, { type Pool } from 'mysql2/promise';
-import type { RowDataPacket } from 'mysql2';
+import 'server-only';
+
+import { Pool } from 'pg';
+import type { Pool as PgPool } from 'pg';
 
 const databaseUrl = process.env.DATABASE_URL;
 
 if (!databaseUrl) {
-  throw new Error('DATABASE_URL must be set to connect to MySQL.');
+  throw new Error('DATABASE_URL must be set to connect to Supabase PostgreSQL.');
 }
 
-const globalForMysql = globalThis as unknown as {
-  mysqlPool?: Pool;
+const globalForPostgres = globalThis as typeof globalThis & {
+  postgresPool?: PgPool;
 };
 
 export const db =
-  globalForMysql.mysqlPool ??
-  mysql.createPool(databaseUrl);
+  globalForPostgres.postgresPool ??
+  new Pool({
+    connectionString: databaseUrl,
+    max: 1,
+    ssl: { rejectUnauthorized: false },
+  });
 
 if (process.env.NODE_ENV !== 'production') {
-  globalForMysql.mysqlPool = db;
+  globalForPostgres.postgresPool = db;
 }
 
 export async function queryRows<T>(
   query: string,
-  values: unknown[] = [],
+  values: (string | number | boolean | Date | null)[] = [],
 ): Promise<T[]> {
-  const [rows] = await db.query<RowDataPacket[]>(query, values);
-  return rows as T[];
+  const result = await db.query(query, values);
+  return result.rows as T[];
 }

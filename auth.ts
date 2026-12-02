@@ -2,21 +2,21 @@ import NextAuth from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
 import { authConfig } from './auth.config';
 import { z } from 'zod';
-import type { User } from '@/app/lib/definitions';
-import bcrypt from 'bcrypt';
+import type { TeacherIdentity } from '@/app/lib/types';
 import { queryRows } from '@/app/lib/db';
  
-async function getUser(email: string): Promise<User | undefined> {
+async function getTeacher(email: string): Promise<TeacherIdentity | undefined> {
   try {
-    const user = await queryRows<User>(
-      `SELECT id, nom_prenom AS name, email, password_hash AS password
-       FROM prof WHERE email = ?`,
+    const teachers = await queryRows<TeacherIdentity>(
+      `SELECT id::text AS id, nom_prenom AS name, email
+       FROM prof
+       WHERE LOWER(email) = LOWER($1)`,
       [email],
     );
-    return user[0];
+    return teachers[0];
   } catch (error) {
-    console.error('Failed to fetch user:', error);
-    throw new Error('Failed to fetch user.');
+    console.error('Failed to fetch teacher:', error);
+    throw new Error('Failed to fetch teacher.');
   }
 }
  
@@ -26,21 +26,14 @@ export const { auth, signIn, signOut } = NextAuth({
     Credentials({
       async authorize(credentials) {
         const parsedCredentials = z
-          .object({ email: z.string().email(), password: z.string().min(6) })
+          .object({ email: z.string().trim().email() })
           .safeParse(credentials);
- 
-        if (parsedCredentials.success) {
-          const { email, password } = parsedCredentials.data;
-          const user = await getUser(email);
-          if (!user) return null;
-          if (!user.password) return null;
-          const passwordsMatch = await bcrypt.compare(password, user.password);
-          if (passwordsMatch) {
-            return user;
-          }
+
+        if (!parsedCredentials.success) {
+          return null;
         }
- 
-        return null;
+
+        return (await getTeacher(parsedCredentials.data.email)) ?? null;
       },
     }),
   ],
