@@ -77,7 +77,7 @@ export async function fetchCurrentCoursesForTeacher(
 
     try {
       const parsedCalendar = ICAL.parse(calendarText);
-      const calendar = new ICAL.Component(parsedCalendar[1]);
+      const calendar = new ICAL.Component(parsedCalendar);
       events = calendar
         .getAllSubcomponents('vevent')
         .map((component) => new ICAL.Event(component));
