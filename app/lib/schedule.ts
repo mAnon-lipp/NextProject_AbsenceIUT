@@ -116,8 +116,10 @@ export async function fetchCurrentCoursesForTeacher(
       }
 
       for (const group of matchingGroups) {
-        const key = `${event.uid}:${group.name}:${startsAt.getTime()}`;
+        const courseKey = `${event.uid}:${startsAt.getTime()}:${endsAt.getTime()}`;
+        const key = `${courseKey}:${group.name}`;
         courses.set(key, {
+          courseKey,
           title: event.summary || 'Cours en cours',
           groupName: group.name,
           startsAt,

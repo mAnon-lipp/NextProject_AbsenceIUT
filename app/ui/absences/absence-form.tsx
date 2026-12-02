@@ -32,6 +32,28 @@ export function AbsenceForm({
   const students = [...studentsById.values()].sort((first, second) =>
     first.name.localeCompare(second.name, 'fr'),
   );
+  const coursesByKey = new Map<
+    string,
+    {
+      courseKey: string;
+      title: string;
+      startsAt: Date;
+      endsAt: Date;
+    }
+  >();
+
+  for (const currentClass of currentClasses) {
+    if (!coursesByKey.has(currentClass.courseKey)) {
+      coursesByKey.set(currentClass.courseKey, {
+        courseKey: currentClass.courseKey,
+        title: currentClass.title,
+        startsAt: currentClass.startsAt,
+        endsAt: currentClass.endsAt,
+      });
+    }
+  }
+
+  const courses = [...coursesByKey.values()];
 
   return (
     <div className="space-y-6">
@@ -45,19 +67,17 @@ export function AbsenceForm({
         <section className="rounded-md bg-gray-50 p-4 md:p-6">
           <h2 className="text-lg font-semibold">Cours en cours</h2>
           <ul className="mt-2 space-y-1 text-sm text-gray-600">
-            {currentClasses.map((currentClass) => (
-              <li
-                key={`${currentClass.groupName}-${currentClass.startsAt.toISOString()}`}
-              >
-                {currentClass.title} · {currentClass.groupName}
+            {courses.map((course) => (
+              <li key={course.courseKey}>
+                {course.title}
                 {' — '}
-                {currentClass.startsAt.toLocaleTimeString('fr-FR', {
+                {course.startsAt.toLocaleTimeString('fr-FR', {
                   hour: '2-digit',
                   minute: '2-digit',
                   timeZone: 'Europe/Paris',
                 })}
                 {' – '}
-                {currentClass.endsAt.toLocaleTimeString('fr-FR', {
+                {course.endsAt.toLocaleTimeString('fr-FR', {
                   hour: '2-digit',
                   minute: '2-digit',
                   timeZone: 'Europe/Paris',

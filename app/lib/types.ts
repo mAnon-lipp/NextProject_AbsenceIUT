@@ -11,6 +11,7 @@ export type Student = {
 };
 
 export type CurrentCourse = {
+  courseKey: string;
   title: string;
   groupName: string;
   startsAt: Date;
