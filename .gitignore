@@ -22,16 +22,23 @@
 
 # misc
 .DS_Store
+
+# Environment variables and credentials
+.env*
+.env.keys
 *.pem
+*.key
+*.p12
+*.pfx
+
+# Local database dump
+/lippler1.sql
 
 # debug
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
-
-# env files (can opt-in for committing if needed)
-.env*
 
 # vercel
 .vercel

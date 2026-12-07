@@ -2,14 +2,14 @@ import AbsenceIutLogo from '@/app/ui/absence-iut-logo';
 import LoginForm from '@/app/ui/login-form';
 
 export default async function LoginPage(props: {
-  searchParams?: Promise<{ error?: string }>;
+  searchParams?: Promise<{ error?: string; sent?: string }>;
 }) {
   const searchParams = await props.searchParams;
   const errorMessage =
-    searchParams?.error === 'credentials'
-      ? 'Impossible de se connecter avec cette adresse e-mail.'
-      : searchParams?.error === 'auth'
-        ? 'La connexion a échoué. Réessaie.'
+    searchParams?.error === 'email'
+      ? 'Saisis une adresse e-mail valide.'
+      : searchParams?.error === 'link'
+        ? 'Ce lien est invalide ou a expiré. Demande-en un nouveau.'
         : undefined;
 
   return (
@@ -20,7 +20,10 @@ export default async function LoginPage(props: {
             <AbsenceIutLogo />
           </div>
         </div>
-        <LoginForm errorMessage={errorMessage} />
+        <LoginForm
+          errorMessage={errorMessage}
+          sent={searchParams?.sent === '1'}
+        />
       </div>
     </main>
   );

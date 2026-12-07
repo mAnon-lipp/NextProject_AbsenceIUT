@@ -14,6 +14,7 @@ export default async function SaisieAbsencesPage() {
   }
 
   const currentClasses = await fetchCurrentClasses(teacher.email);
+  console.log('Current classes:', currentClasses);
 
   return (
     <main className="mx-auto max-w-3xl space-y-6 p-4 md:p-8">

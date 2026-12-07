@@ -1,14 +1,16 @@
 import { AtSymbolIcon } from '@heroicons/react/24/outline';
 import { Button } from '@/app/ui/button';
-import { authenticate } from '@/app/lib/actions';
+import { requestMagicLink } from '@/app/lib/actions';
 
 export default function LoginForm({
   errorMessage,
+  sent,
 }: {
   errorMessage?: string;
+  sent: boolean;
 }) {
   return (
-    <form action={authenticate} className="space-y-3">
+    <form action={requestMagicLink} className="space-y-3">
       <div className="flex-1 rounded-lg bg-gray-50 px-6 pb-4 pt-8">
         <h1 className="mb-3 text-2xl font-semibold">
           Connexion à AbsenceIUT
@@ -27,7 +29,7 @@ export default function LoginForm({
                 id="email"
                 type="email"
                 name="email"
-                placeholder="nom@iut.fr"
+                placeholder="prenom.nom@iut.fr"
                 required
               />
               <AtSymbolIcon className="pointer-events-none absolute left-3 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-gray-500 peer-focus:text-gray-900" />
@@ -35,8 +37,15 @@ export default function LoginForm({
           </div>
         </div>
         <Button className="mt-4 w-full" type="submit">
-          Se connecter
+          Recevoir un lien de connexion
         </Button>
+        {sent ? (
+          <p className="mt-3 text-sm text-gray-700" role="status">
+            Si cette adresse correspond à un compte enseignant, un lien de
+            connexion devrait arriver. Si tu ne le reçois pas, vérifie les
+            courriers indésirables ou contacte l'administrateur.
+          </p>
+        ) : null}
         {errorMessage ? (
           <p className="mt-3 text-sm text-red-600" role="alert">
             {errorMessage}

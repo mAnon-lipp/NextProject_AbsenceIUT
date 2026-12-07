@@ -7,6 +7,8 @@ import { auth, signIn, signOut } from '@/auth';
 import { AuthError } from 'next-auth';
 import { db } from './db';
 import { fetchCurrentClasses } from './attendance-data';
+import { issueMagicLink } from './magic-link';
+import { sendMagicLinkEmail } from './magic-link-email';
 
 const CreateAbsenceSchema = z.object({
   studentId: z.coerce.number().int().positive(),
@@ -70,31 +72,59 @@ export async function createAbsence(formData: FormData): Promise<void> {
   redirect('/saisie-absences');
 }
 
-export async function authenticate(formData: FormData): Promise<void> {
-  const parsedCredentials = z
-    .object({
-      email: z.string().trim().email(),
-    })
-    .safeParse({
-      email: formData.get('email'),
-    });
+export async function requestMagicLink(formData: FormData): Promise<void> {
+  const parsedEmail = z
+    .string()
+    .trim()
+    .email()
+    .safeParse(formData.get('email'));
 
-  if (!parsedCredentials.success) {
-    redirect('/login?error=credentials');
+  if (!parsedEmail.success) {
+    redirect('/login?error=email');
+  }
+
+  const magicLink = await issueMagicLink(parsedEmail.data);
+
+  if (magicLink) {
+    try {
+      await sendMagicLinkEmail(magicLink.email, magicLink.token);
+    } catch (error) {
+      const code =
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        typeof error.code === 'string'
+          ? error.code
+          : 'UNKNOWN';
+
+      console.error('Failed to send magic-link email.', {
+        code,
+        name: error instanceof Error ? error.name : 'UnknownError',
+      });
+    }
+  }
+
+  redirect('/login?sent=1');
+}
+
+export async function completeMagicLink(formData: FormData): Promise<void> {
+  const parsedToken = z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{43}$/)
+    .safeParse(formData.get('token'));
+
+  if (!parsedToken.success) {
+    redirect('/login?error=link');
   }
 
   try {
     await signIn('credentials', {
-      ...parsedCredentials.data,
+      token: parsedToken.data,
       redirectTo: '/saisie-absences',
     });
   } catch (error) {
-    if (error instanceof AuthError) {
-      redirect(
-        error.type === 'CredentialsSignin'
-          ? '/login?error=credentials'
-          : '/login?error=auth',
-      );
+    if (error instanceof AuthError && error.type === 'CredentialsSignin') {
+      redirect('/login?error=link');
     }
     throw error;
   }
