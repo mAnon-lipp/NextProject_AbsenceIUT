@@ -4,6 +4,8 @@ export type TeacherIdentity = {
   email: string;
 };
 
+export type UserRole = 'teacher' | 'student';
+
 export type Student = {
   id: string;
   name: string;

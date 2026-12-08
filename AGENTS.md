@@ -13,7 +13,7 @@ UTILISER UNIQUEMENT DES COMPOSANTS SERVER PAS DAPI LOCALE
 
 # AbsenceIUT — consignes du projet
 
-Application de gestion des absences construite avec Next.js App Router, React, TypeScript, Tailwind CSS, Auth.js et Supabase PostgreSQL. La version Next.js résolue dans `pnpm-lock.yaml` est 16.4.6.
+Application de gestion des absences construite avec Next.js App Router, React, TypeScript, Tailwind CSS, Auth.js et Supabase PostgreSQL. La version Next.js résolue dans `pnpm-lock.yaml` est 16.5.0.
 
 La base de données est Supabase PostgreSQL, accédée côté serveur avec `pg` et le pool partagé défini dans `app/lib/db.ts`, configuré par `DATABASE_URL`. Les requêtes métier utilisent les paramètres PostgreSQL positionnels (`$1`, `$2`, etc.). Vérifier le code et le schéma Supabase réellement disponibles avant toute modification ; ne pas inventer de tables ou de colonnes.
 
