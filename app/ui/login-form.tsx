@@ -41,7 +41,7 @@ export default function LoginForm({
         </Button>
         {sent ? (
           <p className="mt-3 text-sm text-gray-700" role="status">
-            Si cette adresse correspond à un compte enseignant, un lien de
+            Si cette adresse correspond à un compte autorisé, un lien de
             connexion devrait arriver. Si tu ne le reçois pas, vérifie les
             courriers indésirables ou contacte l'administrateur.
           </p>

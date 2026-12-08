@@ -196,7 +196,10 @@ export async function fetchCurrentCoursesForTeacher(
 ): Promise<CurrentCourse[]> {
   const email = z.string().trim().email().parse(teacherEmail);
   const teachers = await queryRows<{ name: string }>(
-    'SELECT nom_prenom AS name FROM prof WHERE LOWER(email) = LOWER($1)',
+    `SELECT nom_prenom AS name
+     FROM prof
+     WHERE LOWER(email) = LOWER($1)
+       AND role = 'teacher'`,
     [email],
   );
   const teacherName = teachers[0]?.name;

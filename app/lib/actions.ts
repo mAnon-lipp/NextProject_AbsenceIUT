@@ -366,7 +366,7 @@ export async function completeMagicLink(formData: FormData): Promise<void> {
   try {
     await signIn('credentials', {
       token: parsedToken.data,
-      redirectTo: '/saisie-absences',
+      redirectTo: '/',
     });
   } catch (error) {
     if (error instanceof AuthError && error.type === 'CredentialsSignin') {

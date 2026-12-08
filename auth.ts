@@ -21,9 +21,9 @@ export const { auth, signIn, signOut } = NextAuth({
           return null;
         }
 
-        const teacher = await consumeMagicLink(parsedCredentials.data.token);
+        const staff = await consumeMagicLink(parsedCredentials.data.token);
 
-        return teacher ? { ...teacher, role: 'teacher' as const } : null;
+        return staff ?? null;
       },
     }),
     Credentials({

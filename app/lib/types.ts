@@ -1,10 +1,12 @@
-export type TeacherIdentity = {
+export type StaffIdentity = {
   id: string;
   name: string;
   email: string;
+  role: StaffRole;
 };
 
-export type UserRole = 'teacher' | 'student';
+export type StaffRole = 'teacher' | 'admin';
+export type UserRole = StaffRole | 'student';
 
 export type Student = {
   id: string;

@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { createHash, randomBytes } from 'node:crypto';
-import type { TeacherIdentity } from './types';
+import type { StaffIdentity } from './types';
 import { db } from './db';
 
 const MAX_LINKS_PER_WINDOW = 3;
@@ -21,19 +21,20 @@ export async function issueMagicLink(
     await client.query('BEGIN');
     transactionStarted = true;
 
-    const teacherResult = await client.query<{
+    const staffResult = await client.query<{
       id: string;
       email: string;
     }>(
       `SELECT id::text AS id, email
        FROM prof
        WHERE LOWER(email) = LOWER($1)
+         AND role IN ('teacher', 'admin')
        FOR UPDATE`,
       [email],
     );
-    const teacher = teacherResult.rows[0];
+    const staff = staffResult.rows[0];
 
-    if (!teacher) {
+    if (!staff) {
       await client.query('COMMIT');
       transactionStarted = false;
       return null;
@@ -43,7 +44,7 @@ export async function issueMagicLink(
       `DELETE FROM auth_magic_link
        WHERE prof_id = $1
          AND created_at < NOW() - INTERVAL '30 days'`,
-      [teacher.id],
+      [staff.id],
     );
 
     const rateLimitResult = await client.query<{ count: number }>(
@@ -51,7 +52,7 @@ export async function issueMagicLink(
        FROM auth_magic_link
        WHERE prof_id = $1
         AND created_at >= NOW() - ($2::double precision * INTERVAL '1 minute')`,
-      [teacher.id, RATE_LIMIT_WINDOW_MINUTES],
+      [staff.id, RATE_LIMIT_WINDOW_MINUTES],
     );
 
     if (rateLimitResult.rows[0].count >= MAX_LINKS_PER_WINDOW) {
@@ -66,13 +67,13 @@ export async function issueMagicLink(
     await client.query(
       `INSERT INTO auth_magic_link (prof_id, token_hash, expires_at)
        VALUES ($1, $2, NOW() + INTERVAL '15 minutes')`,
-      [teacher.id, tokenHash],
+      [staff.id, tokenHash],
     );
 
     await client.query('COMMIT');
     transactionStarted = false;
 
-    return { email: teacher.email, token };
+    return { email: staff.email, token };
   } catch (error) {
     if (transactionStarted) {
       try {
@@ -95,8 +96,8 @@ export async function issueMagicLink(
 
 export async function consumeMagicLink(
   token: string,
-): Promise<TeacherIdentity | undefined> {
-  const result = await db.query<TeacherIdentity>(
+): Promise<StaffIdentity | undefined> {
+  const result = await db.query<StaffIdentity>(
     `WITH consumed AS (
        UPDATE auth_magic_link
        SET consumed_at = NOW()
@@ -105,9 +106,10 @@ export async function consumeMagicLink(
          AND consumed_at IS NULL
        RETURNING prof_id
      )
-     SELECT p.id::text AS id, p.nom_prenom AS name, p.email
+     SELECT p.id::text AS id, p.nom_prenom AS name, p.email, p.role
      FROM consumed c
-     JOIN prof p ON p.id = c.prof_id`,
+     JOIN prof p ON p.id = c.prof_id
+     WHERE p.role IN ('teacher', 'admin')`,
     [hashToken(token)],
   );
 
