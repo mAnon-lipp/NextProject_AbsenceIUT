@@ -5,6 +5,7 @@ import {
 } from '@/app/lib/attendance-data';
 import { AbsenceForm } from '@/app/ui/absences/absence-form';
 import { confirmPredeclaration, logout } from '@/app/lib/actions';
+import { isEarlyPredeclarationConfirmationEnabled } from '@/app/lib/predeclaration-confirmation-mode';
 import { Button } from '@/app/ui/button';
 import { redirect } from 'next/navigation';
 
@@ -17,7 +18,7 @@ function formatCourseTime(date: Date): string {
 }
 
 export default async function SaisieAbsencesPage(props: {
-  searchParams?: Promise<{ confirmed?: string; error?: string }>;
+  searchParams?: Promise<{ confirmed?: string; email?: string; error?: string }>;
 }) {
   const [session, searchParams] = await Promise.all([
     auth(),
@@ -29,14 +30,27 @@ export default async function SaisieAbsencesPage(props: {
     redirect('/login');
   }
 
-  const currentClasses = await fetchCurrentClasses(teacher.email);
+  const earlyConfirmationEnabled =
+    isEarlyPredeclarationConfirmationEnabled();
+  const classesForPredeclarations = await fetchCurrentClasses(teacher.email, {
+    includeUpcoming: earlyConfirmationEnabled,
+  });
+  const now = Date.now();
+  const currentClasses = classesForPredeclarations.filter(
+    (course) =>
+      course.startsAt.getTime() <= now && course.endsAt.getTime() > now,
+  );
   const pendingPredeclarations =
-    await fetchPendingPredeclarationsForCourses(currentClasses);
+    await fetchPendingPredeclarationsForCourses(
+      earlyConfirmationEnabled ? classesForPredeclarations : currentClasses,
+    );
   const errorMessage =
     searchParams?.error === 'invalid-predeclaration'
       ? 'Pré-déclaration invalide.'
       : searchParams?.error === 'no-current-course'
-        ? 'Aucun cours en cours ne peut être confirmé.'
+        ? earlyConfirmationEnabled
+          ? 'Aucun cours en cours ou dans la fenêtre de test ne peut être confirmé.'
+          : 'Aucun cours en cours ne peut être confirmé.'
         : searchParams?.error === 'predeclaration-not-pending'
           ? 'Cette pré-déclaration n’est plus en attente.'
           : searchParams?.error === 'predeclaration-not-current'
@@ -64,10 +78,24 @@ export default async function SaisieAbsencesPage(props: {
           La pré-déclaration a été confirmée et l’absence enregistrée.
         </p>
       ) : null}
+      {searchParams?.email === 'pending' ? (
+        <p className="rounded-md bg-amber-50 p-4 text-sm" role="status">
+          L’absence est enregistrée, mais l’e-mail initial n’a pas pu être
+          envoyé immédiatement. Un nouvel essai sera effectué automatiquement.
+        </p>
+      ) : null}
 
       {errorMessage ? (
         <p className="rounded-md bg-red-50 p-4 text-sm" role="alert">
           {errorMessage}
+        </p>
+      ) : null}
+
+      {earlyConfirmationEnabled ? (
+        <p className="rounded-md bg-amber-50 p-4 text-sm text-amber-900">
+          Mode test activé : les pré-déclarations de cours gérés par vous et
+          commençant dans les 48 prochaines heures peuvent être confirmées à
+          l’avance.
         </p>
       ) : null}
 

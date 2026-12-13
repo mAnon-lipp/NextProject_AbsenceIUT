@@ -21,12 +21,81 @@ export function createCourseSelectionId(courseKey: string): string {
   return createHash('sha256').update(courseKey).digest('hex');
 }
 
+export function createCourseOccurrenceSelectionId(
+  course: Pick<CurrentCourse, 'courseKey' | 'groupName'>,
+): string {
+  return createCourseSelectionId(`${course.courseKey}:${course.groupName}`);
+}
+
 function normalize(value: string) {
   return value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLocaleLowerCase('fr-FR')
     .replace(/[^a-z0-9]/g, '');
+}
+
+function normalizeTokens(value: string): string[] {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('fr-FR')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+function findTokenSequencePositions(
+  tokens: string[],
+  sequence: string[],
+): number[] {
+  const positions: number[] = [];
+
+  for (let start = 0; start <= tokens.length - sequence.length; start += 1) {
+    if (sequence.every((token, index) => tokens[start + index] === token)) {
+      positions.push(start);
+    }
+  }
+
+  return positions;
+}
+
+function findMatchingGroups<T extends { name: string }>(
+  eventText: string,
+  groups: T[],
+): T[] {
+  const eventTokens = normalizeTokens(eventText);
+  const matches = groups
+    .map((group) => {
+      const tokens = normalizeTokens(group.name);
+      return {
+        group,
+        tokens,
+        positions: findTokenSequencePositions(eventTokens, tokens),
+      };
+    })
+    .filter(({ tokens, positions }) => tokens.length > 0 && positions.length > 0);
+
+  return matches
+    .filter((match) =>
+      match.positions.some(
+        (position) =>
+          !matches.some(
+            (other) =>
+              other.tokens.length > match.tokens.length &&
+              other.positions.some((otherPosition) => {
+                const offset = position - otherPosition;
+                return (
+                  offset >= 0 &&
+                  offset + match.tokens.length <= other.tokens.length &&
+                  match.tokens.every(
+                    (token, index) => other.tokens[offset + index] === token,
+                  )
+                );
+              }),
+          ),
+      ),
+    )
+    .map(({ group }) => group);
 }
 
 function getParisDateKey(date: Date): string {
@@ -104,10 +173,9 @@ export async function fetchTomorrowCoursesForGroup(
   }
 
   const groups = await queryRows<{ name: string }>(
-    'SELECT groupe AS name FROM groupe WHERE groupe = $1',
-    [requestedGroup],
+    'SELECT groupe AS name FROM groupe ORDER BY groupe',
   );
-  const verifiedGroup = groups[0]?.name;
+  const verifiedGroup = groups.find(({ name }) => name === requestedGroup)?.name;
 
   if (!verifiedGroup) {
     return { status: 'group-not-found', courses: [] };
@@ -121,7 +189,6 @@ export async function fetchTomorrowCoursesForGroup(
     return url;
   });
   const calendars = await Promise.all(feeds.map(fetchCalendar));
-  const groupNameInEvent = normalize(verifiedGroup);
   const courses = new Map<string, CurrentCourse>();
 
   for (const calendarText of calendars) {
@@ -138,11 +205,16 @@ export async function fetchTomorrowCoursesForGroup(
     }
 
     for (const event of events) {
-      const eventText = normalize(
-        [event.summary, event.description, event.location].filter(Boolean).join(' '),
-      );
+      const eventText = [
+        event.summary,
+        event.description,
+        event.location,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const matchingGroups = findMatchingGroups(eventText, groups);
 
-      if (!groupNameInEvent || !eventText.includes(groupNameInEvent)) {
+      if (!matchingGroups.some(({ name }) => name === verifiedGroup)) {
         continue;
       }
 
@@ -193,6 +265,7 @@ export async function fetchTomorrowCoursesForGroup(
 
 export async function fetchCurrentCoursesForTeacher(
   teacherEmail: string,
+  options: { includeUpcoming?: boolean } = {},
 ): Promise<CurrentCourse[]> {
   const email = z.string().trim().email().parse(teacherEmail);
   const teachers = await queryRows<{ name: string }>(
@@ -224,6 +297,9 @@ export async function fetchCurrentCoursesForTeacher(
     normalize(teacherName.split(/\s+/).reverse().join(' ')),
   ].filter(Boolean);
   const now = Date.now();
+  const latestStartTime = options.includeUpcoming
+    ? now + 48 * 60 * 60 * 1000
+    : now;
   const courses = new Map<string, CurrentCourse>();
   let teacherCourseWithoutGroup = false;
 
@@ -241,11 +317,16 @@ export async function fetchCurrentCoursesForTeacher(
     }
 
     for (const event of events) {
-      const eventText = normalize(
-        [event.summary, event.description, event.location].filter(Boolean).join(' '),
-      );
+      const eventText = [
+        event.summary,
+        event.description,
+        event.location,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const normalizedEventText = normalize(eventText);
 
-      if (!teacherNameOptions.some((name) => eventText.includes(name))) {
+      if (!teacherNameOptions.some((name) => normalizedEventText.includes(name))) {
         continue;
       }
 
@@ -264,14 +345,12 @@ export async function fetchCurrentCoursesForTeacher(
           throw new Error('The schedule contains an invalid course time.');
         }
 
-        if (startsAt.getTime() > now) {
+        if (startsAt.getTime() > latestStartTime) {
           break;
         }
 
         if (endsAt.getTime() > now) {
-          const matchingGroups = groups.filter((group) =>
-            eventText.includes(normalize(group.name)),
-          );
+          const matchingGroups = findMatchingGroups(eventText, groups);
 
           if (matchingGroups.length === 0) {
             teacherCourseWithoutGroup = true;
@@ -297,6 +376,109 @@ export async function fetchCurrentCoursesForTeacher(
 
   if (courses.size === 0 && teacherCourseWithoutGroup) {
     throw new Error('Unable to determine the class for the current course.');
+  }
+
+  return [...courses.values()].sort(
+    (first, second) => first.startsAt.getTime() - second.startsAt.getTime(),
+  );
+}
+
+export async function fetchCourseOccurrencesForDate(
+  dateKey: string,
+): Promise<CurrentCourse[]> {
+  const parsedDate = z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .safeParse(dateKey);
+
+  if (!parsedDate.success) {
+    throw new Error('The requested course date is invalid.');
+  }
+
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const validatedDate = new Date(Date.UTC(year, month - 1, day));
+  if (validatedDate.toISOString().slice(0, 10) !== dateKey) {
+    throw new Error('The requested course date is invalid.');
+  }
+  if ([0, 6].includes(validatedDate.getUTCDay())) {
+    return [];
+  }
+
+  const groups = await queryRows<{ name: string }>(
+    'SELECT groupe AS name FROM groupe ORDER BY groupe',
+  );
+  const feeds = feedVariables.map(([name, url]) => {
+    if (!url) {
+      throw new Error(`${name} must be set to load course occurrences.`);
+    }
+
+    return url;
+  });
+  const calendars = await Promise.all(feeds.map(fetchCalendar));
+  const courses = new Map<string, CurrentCourse>();
+
+  for (const calendarText of calendars) {
+    let events: ICAL.Event[];
+
+    try {
+      const calendar = new ICAL.Component(ICAL.parse(calendarText));
+      events = calendar
+        .getAllSubcomponents('vevent')
+        .map((component) => new ICAL.Event(component));
+    } catch {
+      throw new Error('The schedule feed is not valid iCalendar data.');
+    }
+
+    for (const event of events) {
+      const eventText = [
+        event.summary,
+        event.description,
+        event.location,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const matchingGroups = findMatchingGroups(eventText, groups);
+
+      if (matchingGroups.length === 0) {
+        continue;
+      }
+
+      const iterator = event.iterator();
+      let occurrence = iterator.next();
+
+      while (occurrence) {
+        const details = event.getOccurrenceDetails(occurrence);
+        const startsAt = details.startDate.toJSDate();
+        const endsAt = details.endDate.toJSDate();
+
+        if (
+          !Number.isFinite(startsAt.getTime()) ||
+          !Number.isFinite(endsAt.getTime())
+        ) {
+          throw new Error('The schedule contains an invalid course time.');
+        }
+
+        const occurrenceDateKey = getParisDateKey(startsAt);
+        if (occurrenceDateKey > dateKey) {
+          break;
+        }
+
+        if (occurrenceDateKey === dateKey) {
+          const courseKey = `${event.uid}:${startsAt.getTime()}:${endsAt.getTime()}`;
+          for (const group of matchingGroups) {
+            courses.set(`${courseKey}:${group.name}`, {
+              courseKey,
+              title: event.summary || 'Cours',
+              groupName: group.name,
+              startsAt,
+              endsAt,
+            });
+          }
+        }
+
+        occurrence = iterator.next();
+      }
+    }
   }
 
   return [...courses.values()].sort(

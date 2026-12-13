@@ -119,8 +119,9 @@ export async function fetchPendingPredeclarationsForCourses(
 
 export async function fetchCurrentClasses(
   teacherEmail: string,
+  options: { includeUpcoming?: boolean } = {},
 ): Promise<CurrentClass[]> {
-  const courses = await fetchCurrentCoursesForTeacher(teacherEmail);
+  const courses = await fetchCurrentCoursesForTeacher(teacherEmail, options);
 
   return Promise.all(
     courses.map(async (course) => {

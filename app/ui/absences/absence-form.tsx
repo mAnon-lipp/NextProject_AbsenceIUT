@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { CheckIcon, ClockIcon } from '@heroicons/react/24/outline';
 import { Button } from '@/app/ui/button';
 import { createAbsence } from '@/app/lib/actions';
+import { createCourseOccurrenceSelectionId } from '@/app/lib/schedule';
 
 export function AbsenceForm({
   currentClasses,
@@ -107,6 +108,32 @@ export function AbsenceForm({
               </ul>
 
               <form action={createAbsence}>
+                <label
+                  htmlFor="course-occurrence-id"
+                  className="mb-2 block text-sm font-medium"
+                >
+                  Ressource
+                </label>
+                <select
+                  id="course-occurrence-id"
+                  name="courseOccurrenceId"
+                  required
+                  defaultValue=""
+                  className="mb-4 block w-full rounded-md border border-gray-200 py-2 text-sm"
+                >
+                  <option value="" disabled>
+                    Sélectionner une ressource
+                  </option>
+                  {currentClasses.map((currentClass) => (
+                    <option
+                      key={createCourseOccurrenceSelectionId(currentClass)}
+                      value={createCourseOccurrenceSelectionId(currentClass)}
+                    >
+                      {currentClass.title} — {currentClass.groupName}
+                    </option>
+                  ))}
+                </select>
+
                 <label
                   htmlFor="student-id"
                   className="mb-2 block text-sm font-medium"

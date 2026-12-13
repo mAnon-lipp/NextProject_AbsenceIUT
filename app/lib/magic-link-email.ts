@@ -1,7 +1,8 @@
 import 'server-only';
 
-import nodemailer from 'nodemailer';
 import { z } from 'zod';
+import { createMagicLinkEmailContent } from './magic-link-email-template';
+import { createSmtpTransporter } from './smtp';
 
 const EmailSettingsSchema = z.object({
   appBaseUrl: z.string().url(),
@@ -68,28 +69,14 @@ export async function sendMagicLinkEmail(
   token: string,
 ): Promise<void> {
   const settings = getEmailSettings();
-  const transporter = nodemailer.createTransport({
-    host: settings.smtpHost,
-    port: settings.smtpPort,
-    secure: settings.smtpSecure,
-    ...(settings.smtpUser && settings.smtpPassword
-      ? {
-          auth: {
-            user: settings.smtpUser,
-            pass: settings.smtpPassword,
-          },
-        }
-      : {}),
-  });
+  const transporter = createSmtpTransporter(settings);
   const loginUrl = new URL('/login/verify', settings.appBaseUrl);
   loginUrl.searchParams.set('token', token);
-  const safeLoginUrl = loginUrl.toString().replace(/&/g, '&amp;');
+  const content = createMagicLinkEmailContent(loginUrl);
 
   await transporter.sendMail({
     from: settings.emailFrom,
     to: recipient,
-    subject: 'Votre lien de connexion à AbsenceIUT',
-    text: `Pour vous connecter à AbsenceIUT, ouvrez ce lien dans les 15 minutes : ${loginUrl.toString()}`,
-    html: `<p>Pour vous connecter à AbsenceIUT, ouvrez ce lien dans les 15 minutes :</p><p><a href="${safeLoginUrl}">Se connecter à AbsenceIUT</a></p>`,
+    ...content,
   });
 }

@@ -2,6 +2,7 @@ import 'server-only';
 
 import { z } from 'zod';
 import type { Student } from './types';
+import { getStudentEmailAddress } from './student-email-address';
 
 const STUDENT_EMAIL_DOMAIN = '@etu.unilim.fr';
 
@@ -23,43 +24,6 @@ export type StudentEmailResolution =
   | { status: 'ambiguous' }
   | { status: 'invalid-email' };
 
-function normalizeEmailPart(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLocaleLowerCase('fr-FR')
-    .replace(/[^a-z0-9]/g, '');
-}
-
-function getStudentEmail(name: string): string | null {
-  const fullName = name.trim();
-  const caMarker = /(?:^|\s)-\s*CA(?=\s|$)/i.exec(fullName);
-  let surname: string;
-  let firstNames: string;
-
-  if (caMarker) {
-    surname = fullName.slice(0, caMarker.index).trim();
-    firstNames = fullName.slice(caMarker.index + caMarker[0].length).trim();
-  } else {
-    const firstSpace = fullName.search(/\s/);
-    if (firstSpace < 1) {
-      return null;
-    }
-
-    surname = fullName.slice(0, firstSpace);
-    firstNames = fullName.slice(firstSpace).trim();
-  }
-
-  const normalizedSurname = normalizeEmailPart(surname);
-  const normalizedFirstNames = normalizeEmailPart(firstNames);
-
-  if (!normalizedSurname || !normalizedFirstNames) {
-    return null;
-  }
-
-  return `${normalizedFirstNames}.${normalizedSurname}${STUDENT_EMAIL_DOMAIN}`;
-}
-
 export function resolveStudentByEmail(
   submittedEmail: unknown,
   students: readonly Student[],
@@ -71,7 +35,7 @@ export function resolveStudentByEmail(
   }
 
   const matches = students.filter(
-    (student) => getStudentEmail(student.name) === parsedEmail,
+    (student) => getStudentEmailAddress(student.name) === parsedEmail,
   );
 
   if (matches.length === 0) {

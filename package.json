@@ -3,7 +3,9 @@
   "scripts": {
     "build": "next build",
     "dev": "next dev --turbopack",
-    "start": "next start"
+    "start": "next start",
+    "notify:absences": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/send-absence-notifications.ts",
+    "test:notifications": "node --experimental-strip-types --test app/lib/absence-notification-schedule.test.ts app/lib/absence-notification-email.test.ts app/lib/magic-link-email-template.test.ts app/lib/predeclaration-confirmation-mode.test.ts"
   },
   "dependencies": {
     "@heroicons/react": "^2.2.0",
