@@ -29,10 +29,6 @@ const AdminAbsenceQuerySchema = z.object({
     (value) => (value === '' ? undefined : value),
     z.string().regex(/^[a-f0-9]{64}$/).optional(),
   ),
-  studentId: z.preprocess(
-    (value) => (value === '' ? undefined : value),
-    z.string().regex(/^[1-9]\d{0,9}$/).optional(),
-  ),
   error: z
     .enum(['invalid', 'course-unavailable', 'student-group'])
     .optional(),
@@ -81,29 +77,19 @@ export default async function NewAdminAbsencePage(props: {
   let students: Student[] = [];
 
   if (query.courseDate) {
-    [students, courses] = await Promise.all([
-      fetchAdminAbsenceStudents(),
-      fetchCourseOccurrencesForDate(query.courseDate),
-    ]);
+    courses = await fetchCourseOccurrencesForDate(query.courseDate);
   }
 
-  const courseGroups = new Set(courses.map((course) => course.groupName));
-  const studentsWithCourses = students.filter((student) =>
-    courseGroups.has(student.group),
-  );
   const requestedCourse = courses.find(
     (course) => getCourseId(course) === query.courseOccurrenceId,
   );
-  const selectedCourse =
-    requestedCourse ?? (courses.length === 1 ? courses[0] : undefined);
-  const selectableStudents = selectedCourse
-    ? studentsWithCourses.filter(
-        (student) => student.group === selectedCourse.groupName,
-      )
+  if (requestedCourse) {
+    students = await fetchAdminAbsenceStudents();
+  }
+
+  const selectableStudents = requestedCourse
+    ? students.filter((student) => student.group === requestedCourse.groupName)
     : [];
-  const selectedStudent =
-    selectableStudents.find((student) => student.id === query.studentId) ??
-    (selectableStudents.length === 1 ? selectableStudents[0] : undefined);
 
   const errorMessage = getErrorMessage(query.error);
   const hasAvailableCourses = Boolean(query.courseDate && courses.length > 0);
@@ -142,7 +128,7 @@ export default async function NewAdminAbsencePage(props: {
             className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2"
           />
         </label>
-        <Button type="submit">Afficher les créneaux</Button>
+        <Button type="submit">Rechercher les créneaux</Button>
       </form>
 
       <form
@@ -155,14 +141,17 @@ export default async function NewAdminAbsencePage(props: {
           value={query.courseDate ?? ''}
         />
         <p className="text-sm text-gray-600">
-          Choisis un créneau pour afficher uniquement les élèves de son groupe.
-          Si le créneau n’a qu’un seul élève, il sera présélectionné.
+          Choisis un créneau puis lance la recherche pour afficher les élèves de
+          son groupe.
         </p>
         <label className="block text-sm font-medium">
           Créneau
           <select
             name="courseOccurrenceId"
-            defaultValue={selectedCourse ? getCourseId(selectedCourse) : ''}
+            required
+            defaultValue={
+              requestedCourse ? getCourseId(requestedCourse) : ''
+            }
             disabled={!hasAvailableCourses || courses.length === 0}
             className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
           >
@@ -170,23 +159,6 @@ export default async function NewAdminAbsencePage(props: {
             {courses.map((course) => (
               <option key={getCourseId(course)} value={getCourseId(course)}>
                 {formatCourseTime(course)} — {course.title} — {course.groupName}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="block text-sm font-medium">
-          Étudiant
-          <select
-            name="studentId"
-            defaultValue={selectedStudent?.id ?? ''}
-            disabled={!selectedCourse || selectableStudents.length === 0}
-            className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
-          >
-            <option value="">Sélectionner un étudiant</option>
-            {selectableStudents.map((student) => (
-              <option key={student.id} value={student.id}>
-                {student.name} — {student.group}
               </option>
             ))}
           </select>
@@ -208,17 +180,17 @@ export default async function NewAdminAbsencePage(props: {
             disabled={!hasAvailableCourses}
             aria-disabled={!hasAvailableCourses}
           >
-            Actualiser les choix
+            Rechercher les élèves
           </Button>
         </div>
       </form>
 
-      {selectedCourse && selectableStudents.length === 0 ? (
+      {requestedCourse && selectableStudents.length === 0 ? (
         <p
           className="rounded-md bg-gray-50 p-4 text-sm text-gray-700"
           role="status"
         >
-          Aucun élève n’est rattaché au groupe {selectedCourse.groupName}.
+          Aucun élève n’est rattaché au groupe {requestedCourse.groupName}.
         </p>
       ) : null}
 
@@ -232,26 +204,49 @@ export default async function NewAdminAbsencePage(props: {
         </p>
       ) : null}
 
-      {selectedCourse && selectedStudent ? (
+      {query.courseDate ? (
         <form
           action={createAdminAbsence}
           className="space-y-4 rounded-md border border-gray-200 p-4"
         >
-          <input type="hidden" name="courseDate" value={query.courseDate} />
+          <input
+            type="hidden"
+            name="courseDate"
+            value={query.courseDate ?? ''}
+          />
           <input
             type="hidden"
             name="courseOccurrenceId"
-            value={getCourseId(selectedCourse)}
+            value={requestedCourse ? getCourseId(requestedCourse) : ''}
           />
-          <input type="hidden" name="studentId" value={selectedStudent.id} />
-          <p className="text-sm">
-            <span className="font-medium">Séance :</span>{' '}
-            {formatCourseTime(selectedCourse)} — {selectedCourse.title} —{' '}
-            {selectedCourse.groupName}
-            <br />
-            <span className="font-medium">Étudiant :</span>{' '}
-            {selectedStudent.name}
-          </p>
+          <label className="block text-sm font-medium">
+            Étudiant
+            <select
+              name="studentId"
+              required
+              defaultValue=""
+              disabled={!requestedCourse || selectableStudents.length === 0}
+              className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
+            >
+              <option value="">
+                {requestedCourse
+                  ? 'Sélectionner un étudiant'
+                  : 'Rechercher les élèves après le choix du créneau'}
+              </option>
+              {selectableStudents.map((student) => (
+                <option key={student.id} value={student.id}>
+                  {student.name} — {student.group}
+                </option>
+              ))}
+            </select>
+          </label>
+          {requestedCourse ? (
+            <p className="text-sm">
+              <span className="font-medium">Séance :</span>{' '}
+              {formatCourseTime(requestedCourse)} — {requestedCourse.title} —{' '}
+              {requestedCourse.groupName}
+            </p>
+          ) : null}
 
           <label className="block text-sm font-medium">
             Statut initial
@@ -282,7 +277,13 @@ export default async function NewAdminAbsencePage(props: {
             >
               Annuler
             </Link>
-            <Button type="submit">Ajouter l’absence</Button>
+            <Button
+              type="submit"
+              disabled={!requestedCourse || selectableStudents.length === 0}
+              aria-disabled={!requestedCourse || selectableStudents.length === 0}
+            >
+              Valider le choix et ajouter l’absence
+            </Button>
           </div>
         </form>
       ) : null}
