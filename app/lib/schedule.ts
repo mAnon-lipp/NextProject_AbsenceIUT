@@ -383,9 +383,7 @@ export async function fetchCurrentCoursesForTeacher(
   );
 }
 
-export async function fetchCourseOccurrencesForDate(
-  dateKey: string,
-): Promise<CurrentCourse[]> {
+function validateCourseDateKey(dateKey: string): Date {
   const parsedDate = z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -400,8 +398,18 @@ export async function fetchCourseOccurrencesForDate(
   if (validatedDate.toISOString().slice(0, 10) !== dateKey) {
     throw new Error('The requested course date is invalid.');
   }
-  if ([0, 6].includes(validatedDate.getUTCDay())) {
-    return [];
+
+  return validatedDate;
+}
+
+async function fetchCourseOccurrencesForRange(
+  startDateKey: string,
+  endDateKey: string,
+): Promise<CurrentCourse[]> {
+  validateCourseDateKey(startDateKey);
+  validateCourseDateKey(endDateKey);
+  if (startDateKey > endDateKey) {
+    throw new Error('The requested course date range is invalid.');
   }
 
   const groups = await queryRows<{ name: string }>(
@@ -459,11 +467,14 @@ export async function fetchCourseOccurrencesForDate(
         }
 
         const occurrenceDateKey = getParisDateKey(startsAt);
-        if (occurrenceDateKey > dateKey) {
+        if (occurrenceDateKey > endDateKey) {
           break;
         }
 
-        if (occurrenceDateKey === dateKey) {
+        if (
+          occurrenceDateKey >= startDateKey &&
+          occurrenceDateKey <= endDateKey
+        ) {
           const courseKey = `${event.uid}:${startsAt.getTime()}:${endsAt.getTime()}`;
           for (const group of matchingGroups) {
             courses.set(`${courseKey}:${group.name}`, {
@@ -484,4 +495,63 @@ export async function fetchCourseOccurrencesForDate(
   return [...courses.values()].sort(
     (first, second) => first.startsAt.getTime() - second.startsAt.getTime(),
   );
+}
+
+export async function fetchCourseOccurrencesForDate(
+  dateKey: string,
+): Promise<CurrentCourse[]> {
+  const parsedDate = validateCourseDateKey(dateKey);
+  if ([0, 6].includes(parsedDate.getUTCDay())) {
+    return [];
+  }
+
+  return fetchCourseOccurrencesForRange(dateKey, dateKey);
+}
+
+export async function fetchAvailableCourseDatesForMonth(
+  monthKey: string,
+): Promise<string[]> {
+  const parsedMonth = z
+    .string()
+    .regex(/^\d{4}-\d{2}$/)
+    .safeParse(monthKey);
+
+  if (!parsedMonth.success) {
+    throw new Error('The requested course month is invalid.');
+  }
+
+  const [year, month] = monthKey.split('-').map(Number);
+  const firstDay = new Date(Date.UTC(year, month - 1, 1));
+  if (
+    month < 1 ||
+    month > 12 ||
+    firstDay.toISOString().slice(0, 7) !== monthKey
+  ) {
+    throw new Error('The requested course month is invalid.');
+  }
+
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const startDateKey = `${monthKey}-01`;
+  const endDateKey = `${monthKey}-${String(daysInMonth).padStart(2, '0')}`;
+  const courses = await fetchCourseOccurrencesForRange(
+    startDateKey,
+    endDateKey,
+  );
+  const availableDates = new Set<string>();
+
+  for (const course of courses) {
+    const dateKey = getParisDateKey(course.startsAt);
+    const [courseYear, courseMonth, courseDay] = dateKey
+      .split('-')
+      .map(Number);
+    const weekDay = new Date(
+      Date.UTC(courseYear, courseMonth - 1, courseDay),
+    ).getUTCDay();
+
+    if (![0, 6].includes(weekDay)) {
+      availableDates.add(dateKey);
+    }
+  }
+
+  return [...availableDates].sort();
 }

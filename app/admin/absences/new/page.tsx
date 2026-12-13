@@ -3,6 +3,7 @@ import { requireAdmin } from '@/app/lib/admin-auth';
 import { fetchAdminAbsenceStudents } from '@/app/lib/admin-absence-data';
 import {
   createCourseOccurrenceSelectionId,
+  fetchAvailableCourseDatesForMonth,
   fetchCourseOccurrencesForDate,
 } from '@/app/lib/schedule';
 import type { CurrentCourse, Student } from '@/app/lib/types';
@@ -20,8 +21,21 @@ const CourseDateSchema = z
     return parsedDate.toISOString().slice(0, 10) === value;
   });
 
+const CalendarMonthSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}$/)
+  .refine((value) => {
+    const [year, month] = value.split('-').map(Number);
+    const parsedMonth = new Date(Date.UTC(year, month - 1, 1));
+    return month >= 1 && month <= 12 && parsedMonth.toISOString().slice(0, 7) === value;
+  });
+
 const AdminAbsenceQuerySchema = z.object({
   step: z.enum(['date', 'courses', 'students']).optional(),
+  calendarMonth: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    CalendarMonthSchema.optional(),
+  ),
   courseDate: z.preprocess(
     (value) => (value === '' ? undefined : value),
     CourseDateSchema.optional(),
@@ -73,6 +87,28 @@ function getErrorMessage(
   }
 }
 
+function getCurrentParisMonthKey(): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Europe/Paris',
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(new Date());
+  const year = parts.find(({ type }) => type === 'year')?.value;
+  const month = parts.find(({ type }) => type === 'month')?.value;
+
+  if (!year || !month) {
+    throw new Error('Unable to determine the current Paris month.');
+  }
+
+  return `${year.padStart(4, '0')}-${month}`;
+}
+
+function getAdjacentMonth(monthKey: string, offset: number): string {
+  const [year, month] = monthKey.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1 + offset, 1));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
 export default async function NewAdminAbsencePage(props: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
@@ -85,6 +121,10 @@ export default async function NewAdminAbsencePage(props: {
   }
 
   const query = parsedQuery.data;
+  const calendarMonth =
+    query.calendarMonth ??
+    query.courseDate?.slice(0, 7) ??
+    getCurrentParisMonthKey();
   const step =
     query.step ??
     (query.courseOccurrenceId
@@ -138,9 +178,31 @@ export default async function NewAdminAbsencePage(props: {
     : '';
 
   const errorMessage = getErrorMessage(query.error);
+  const availableCourseDates =
+    step === 'date'
+      ? await fetchAvailableCourseDatesForMonth(calendarMonth)
+      : [];
+  const availableCourseDateSet = new Set(availableCourseDates);
+  const [calendarYear, calendarMonthNumber] = calendarMonth
+    .split('-')
+    .map(Number);
+  const firstDayOffset =
+    (new Date(Date.UTC(calendarYear, calendarMonthNumber - 1, 1)).getUTCDay() +
+      6) %
+    7;
+  const daysInCalendarMonth = new Date(
+    Date.UTC(calendarYear, calendarMonthNumber, 0),
+  ).getUTCDate();
+  const calendarMonthLabel = new Intl.DateTimeFormat('fr-FR', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(calendarYear, calendarMonthNumber - 1, 15, 12)));
+  const previousMonth = getAdjacentMonth(calendarMonth, -1);
+  const nextMonth = getAdjacentMonth(calendarMonth, 1);
   const changeDateHref = query.courseDate
-    ? `/admin/absences/new?step=date&courseDate=${encodeURIComponent(query.courseDate)}`
-    : '/admin/absences/new?step=date';
+    ? `/admin/absences/new?step=date&calendarMonth=${query.courseDate.slice(0, 7)}&courseDate=${encodeURIComponent(query.courseDate)}`
+    : `/admin/absences/new?step=date&calendarMonth=${calendarMonth}`;
   const changeCourseHref = query.courseDate
     ? `/admin/absences/new?step=courses&courseDate=${encodeURIComponent(query.courseDate)}`
     : '/admin/absences/new?step=date';
@@ -166,20 +228,112 @@ export default async function NewAdminAbsencePage(props: {
       ) : null}
 
       {step === 'date' ? (
-        <form method="get" className="space-y-4 rounded-md bg-gray-50 p-4">
-          <input type="hidden" name="step" value="courses" />
-          <label className="block text-sm font-medium">
-            Date de la séance
-            <input
-              type="date"
-              name="courseDate"
-              required
-              defaultValue={query.courseDate ?? ''}
-              className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2"
-            />
-          </label>
-          <Button type="submit">Rechercher les créneaux</Button>
-        </form>
+        <section className="space-y-4 rounded-md bg-gray-50 p-4">
+          <div className="flex items-center justify-between gap-4">
+            <Link
+              href={`/admin/absences/new?step=date&calendarMonth=${previousMonth}`}
+              prefetch={false}
+              aria-label="Mois précédent"
+              className="rounded-md px-3 py-2 text-sm font-medium text-blue-700 hover:bg-white"
+            >
+              Mois précédent
+            </Link>
+            <h2 className="text-lg font-semibold capitalize">
+              {calendarMonthLabel}
+            </h2>
+            <Link
+              href={`/admin/absences/new?step=date&calendarMonth=${nextMonth}`}
+              prefetch={false}
+              aria-label="Mois suivant"
+              className="rounded-md px-3 py-2 text-sm font-medium text-blue-700 hover:bg-white"
+            >
+              Mois suivant
+            </Link>
+          </div>
+
+          <form method="get" className="space-y-4">
+            <input type="hidden" name="step" value="courses" />
+            <fieldset>
+              <legend className="mb-3 text-sm font-medium">
+                Choisis une date avec au moins un créneau.
+              </legend>
+              <div className="grid grid-cols-7 gap-1 text-center">
+                {['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'].map(
+                  (weekday) => (
+                    <span
+                      key={weekday}
+                      className="py-2 text-xs font-medium text-gray-500"
+                    >
+                      {weekday}
+                    </span>
+                  ),
+                )}
+                {Array.from({ length: firstDayOffset }, (_, index) => (
+                  <span key={`empty-${index}`} aria-hidden="true" />
+                ))}
+                {Array.from({ length: daysInCalendarMonth }, (_, index) => {
+                  const day = index + 1;
+                  const dateKey = `${calendarMonth}-${String(day).padStart(2, '0')}`;
+                  const isAvailable = availableCourseDateSet.has(dateKey);
+                  const weekday = new Date(
+                    Date.UTC(calendarYear, calendarMonthNumber - 1, day),
+                  ).getUTCDay();
+                  const isWeekend = weekday === 0 || weekday === 6;
+
+                  if (!isAvailable || isWeekend) {
+                    return (
+                      <span
+                        key={dateKey}
+                        aria-disabled="true"
+                        className="flex aspect-square items-center justify-center rounded-md bg-gray-100 text-sm text-gray-400"
+                      >
+                        {day}
+                      </span>
+                    );
+                  }
+
+                  const accessibleDate = new Intl.DateTimeFormat('fr-FR', {
+                    dateStyle: 'full',
+                    timeZone: 'UTC',
+                  }).format(new Date(Date.UTC(calendarYear, calendarMonthNumber - 1, day, 12)));
+
+                  return (
+                    <label
+                      key={dateKey}
+                      className="cursor-pointer"
+                      title={accessibleDate}
+                    >
+                      <input
+                        type="radio"
+                        name="courseDate"
+                        value={dateKey}
+                        required
+                        defaultChecked={query.courseDate === dateKey}
+                        aria-label={accessibleDate}
+                        className="peer sr-only"
+                      />
+                      <span className="flex aspect-square items-center justify-center rounded-md border border-gray-200 bg-white text-sm hover:bg-blue-50 peer-checked:border-blue-600 peer-checked:bg-blue-600 peer-checked:text-white peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-600">
+                        {day}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+            {availableCourseDates.length === 0 ? (
+              <p className="text-sm text-gray-600" role="status">
+                Aucun créneau n’est disponible ce mois-ci.
+              </p>
+            ) : null}
+            <Button
+              type="submit"
+              disabled={availableCourseDates.length === 0}
+              aria-disabled={availableCourseDates.length === 0}
+            >
+              Rechercher les créneaux
+            </Button>
+          </form>
+        </section>
       ) : null}
 
       {step === 'courses' && query.courseDate ? (
