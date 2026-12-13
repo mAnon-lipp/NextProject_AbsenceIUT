@@ -259,18 +259,18 @@ export async function createAdminAbsence(formData: FormData): Promise<void> {
 
   if (!course) {
     redirect(
-      `/admin/absences/new?courseDate=${encodeURIComponent(parsedValues.data.courseDate)}&error=course-unavailable`,
+      `/admin/absences/new?step=courses&courseDate=${encodeURIComponent(parsedValues.data.courseDate)}&error=course-unavailable`,
     );
   }
   if (
     !(await isStudentInGroup(parsedValues.data.studentId, course.groupName))
   ) {
     redirect(
-      `/admin/absences/new?courseDate=${encodeURIComponent(parsedValues.data.courseDate)}&courseOccurrenceId=${parsedValues.data.courseOccurrenceId}&error=student-group`,
+      `/admin/absences/new?step=students&courseDate=${encodeURIComponent(parsedValues.data.courseDate)}&courseOccurrenceId=${parsedValues.data.courseOccurrenceId}&studentId=${parsedValues.data.studentId}&error=student-group`,
     );
   }
 
-  await insertAdminAbsence({
+  const insertionResult = await insertAdminAbsence({
     adminId: admin.id,
     studentId: parsedValues.data.studentId,
     status: parsedValues.data.status,
@@ -283,6 +283,12 @@ export async function createAdminAbsence(formData: FormData): Promise<void> {
       endsAt: course.endsAt,
     },
   });
+
+  if (insertionResult === 'duplicate') {
+    redirect(
+      `/admin/absences/new?step=students&courseDate=${encodeURIComponent(parsedValues.data.courseDate)}&courseOccurrenceId=${parsedValues.data.courseOccurrenceId}&studentId=${parsedValues.data.studentId}&error=duplicate`,
+    );
+  }
 
   revalidatePath('/admin');
   redirect('/admin?created=1');
@@ -317,7 +323,7 @@ async function insertAdminAbsence(input: {
   status: 'ABSENT' | 'RETARD' | 'JUSTIFIE';
   note: string | null;
   course: AdminAbsenceCourse;
-}): Promise<void> {
+}): Promise<'created' | 'duplicate'> {
   const client = await db.connect();
   let transactionStarted = false;
 
@@ -330,12 +336,36 @@ async function insertAdminAbsence(input: {
        FROM public.eleve e
        JOIN public.groupe g ON g.id = e.groupe_id
        WHERE e.id = $1 AND g.groupe = $2
-       FOR SHARE OF e, g`,
+       FOR UPDATE OF e`,
       [input.studentId, input.course.groupName],
     );
 
     if (studentResult.rows.length === 0) {
       throw new Error('The selected student is not in the selected group.');
+    }
+
+    const existingAbsenceResult = await client.query(
+      `SELECT 1
+       FROM public.absence
+       WHERE eleve_id = $1
+         AND course_key IS NOT DISTINCT FROM $2
+         AND groupe = $3
+         AND starts_at = $4::timestamptz
+         AND ends_at = $5::timestamptz
+       LIMIT 1`,
+      [
+        input.studentId,
+        input.course.courseKey,
+        input.course.groupName,
+        input.course.startsAt,
+        input.course.endsAt,
+      ],
+    );
+
+    if (existingAbsenceResult.rows.length > 0) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return 'duplicate';
     }
 
     const absenceResult = await client.query<{ id: string }>(
@@ -368,6 +398,7 @@ async function insertAdminAbsence(input: {
 
     await client.query('COMMIT');
     transactionStarted = false;
+    return 'created';
   } catch (error) {
     if (transactionStarted) {
       try {

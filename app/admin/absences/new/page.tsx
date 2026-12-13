@@ -21,6 +21,7 @@ const CourseDateSchema = z
   });
 
 const AdminAbsenceQuerySchema = z.object({
+  step: z.enum(['date', 'courses', 'students']).optional(),
   courseDate: z.preprocess(
     (value) => (value === '' ? undefined : value),
     CourseDateSchema.optional(),
@@ -29,8 +30,12 @@ const AdminAbsenceQuerySchema = z.object({
     (value) => (value === '' ? undefined : value),
     z.string().regex(/^[a-f0-9]{64}$/).optional(),
   ),
+  studentId: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().regex(/^[1-9]\d{0,9}$/).optional(),
+  ),
   error: z
-    .enum(['invalid', 'course-unavailable', 'student-group'])
+    .enum(['invalid', 'course-unavailable', 'student-group', 'duplicate'])
     .optional(),
 });
 
@@ -47,13 +52,20 @@ function formatCourseTime(course: CurrentCourse): string {
 }
 
 function getErrorMessage(
-  error: 'invalid' | 'course-unavailable' | 'student-group' | undefined,
+  error:
+    | 'invalid'
+    | 'course-unavailable'
+    | 'student-group'
+    | 'duplicate'
+    | undefined,
 ): string | undefined {
   switch (error) {
     case 'course-unavailable':
       return 'Cette séance n’est plus disponible dans les flux de cours. Recharge les créneaux de cette date.';
     case 'student-group':
       return 'L’étudiant sélectionné ne fait pas partie du groupe de cette séance.';
+    case 'duplicate':
+      return 'Une absence existe déjà pour cet élève et ce créneau. Vérifie l’absence existante avant de réessayer.';
     case 'invalid':
       return 'Vérifie les champs du formulaire et sélectionne une séance et un étudiant compatibles.';
     default:
@@ -73,16 +85,45 @@ export default async function NewAdminAbsencePage(props: {
   }
 
   const query = parsedQuery.data;
+  const step =
+    query.step ??
+    (query.courseOccurrenceId
+      ? 'students'
+      : query.courseDate
+        ? 'courses'
+        : 'date');
+
+  if (
+    (step === 'courses' && !query.courseDate) ||
+    (step === 'students' &&
+      (!query.courseDate || !query.courseOccurrenceId))
+  ) {
+    redirect('/admin/absences/new?error=invalid');
+  }
+
   let courses: CurrentCourse[] = [];
   let students: Student[] = [];
 
-  if (query.courseDate) {
+  if (query.courseDate && step !== 'date') {
     courses = await fetchCourseOccurrencesForDate(query.courseDate);
   }
 
-  const requestedCourse = courses.find(
-    (course) => getCourseId(course) === query.courseOccurrenceId,
-  );
+  const requestedCourse =
+    step === 'students'
+      ? courses.find(
+          (course) => getCourseId(course) === query.courseOccurrenceId,
+        )
+      : undefined;
+  if (step === 'students' && !requestedCourse) {
+    const courseDate = query.courseDate;
+    if (!courseDate) {
+      redirect('/admin/absences/new?error=invalid');
+    }
+    redirect(
+      `/admin/absences/new?step=courses&courseDate=${encodeURIComponent(courseDate)}&error=course-unavailable`,
+    );
+  }
+
   if (requestedCourse) {
     students = await fetchAdminAbsenceStudents();
   }
@@ -90,12 +131,19 @@ export default async function NewAdminAbsencePage(props: {
   const selectableStudents = requestedCourse
     ? students.filter((student) => student.group === requestedCourse.groupName)
     : [];
+  const selectedStudentId = selectableStudents.some(
+    (student) => student.id === query.studentId,
+  )
+    ? query.studentId
+    : '';
 
   const errorMessage = getErrorMessage(query.error);
-  const hasAvailableCourses = Boolean(query.courseDate && courses.length > 0);
-  const resetSelectionHref = query.courseDate
-    ? `/admin/absences/new?courseDate=${encodeURIComponent(query.courseDate)}`
-    : '/admin/absences/new';
+  const changeDateHref = query.courseDate
+    ? `/admin/absences/new?step=date&courseDate=${encodeURIComponent(query.courseDate)}`
+    : '/admin/absences/new?step=date';
+  const changeCourseHref = query.courseDate
+    ? `/admin/absences/new?step=courses&courseDate=${encodeURIComponent(query.courseDate)}`
+    : '/admin/absences/new?step=date';
 
   return (
     <main className="mx-auto max-w-2xl space-y-6 p-4 md:p-8">
@@ -117,175 +165,179 @@ export default async function NewAdminAbsencePage(props: {
         </p>
       ) : null}
 
-      <form method="get" className="space-y-4 rounded-md bg-gray-50 p-4">
-        <label className="block text-sm font-medium">
-          Date de la séance
-          <input
-            type="date"
-            name="courseDate"
-            required
-            defaultValue={query.courseDate ?? ''}
-            className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2"
-          />
-        </label>
-        <Button type="submit">Rechercher les créneaux</Button>
-      </form>
+      {step === 'date' ? (
+        <form method="get" className="space-y-4 rounded-md bg-gray-50 p-4">
+          <input type="hidden" name="step" value="courses" />
+          <label className="block text-sm font-medium">
+            Date de la séance
+            <input
+              type="date"
+              name="courseDate"
+              required
+              defaultValue={query.courseDate ?? ''}
+              className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2"
+            />
+          </label>
+          <Button type="submit">Rechercher les créneaux</Button>
+        </form>
+      ) : null}
 
-      <form
-        method="get"
-        className="space-y-4 rounded-md border border-gray-200 p-4"
-      >
-        <input
-          type="hidden"
-          name="courseDate"
-          value={query.courseDate ?? ''}
-        />
-        <p className="text-sm text-gray-600">
-          Choisis un créneau puis lance la recherche pour afficher les élèves de
-          son groupe.
-        </p>
-        <label className="block text-sm font-medium">
-          Créneau
-          <select
-            name="courseOccurrenceId"
-            required
-            defaultValue={
-              requestedCourse ? getCourseId(requestedCourse) : ''
-            }
-            disabled={!hasAvailableCourses || courses.length === 0}
-            className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
-          >
-            <option value="">Sélectionner un créneau</option>
-            {courses.map((course) => (
-              <option key={getCourseId(course)} value={getCourseId(course)}>
-                {formatCourseTime(course)} — {course.title} — {course.groupName}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {query.courseDate ? (
+      {step === 'courses' && query.courseDate ? (
+        <section className="space-y-4 rounded-md border border-gray-200 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm">
+              Créneaux du{' '}
+              <span className="font-medium">{query.courseDate}</span>
+            </p>
             <Link
-              href={resetSelectionHref}
+              href={changeDateHref}
+              prefetch={false}
               className="text-sm text-blue-700 underline"
             >
-              Réinitialiser les choix
+              Modifier la date
             </Link>
-          ) : (
-            <span />
-          )}
-          <Button
-            type="submit"
-            disabled={!hasAvailableCourses}
-            aria-disabled={!hasAvailableCourses}
-          >
-            Rechercher les élèves
-          </Button>
-        </div>
-      </form>
+          </div>
 
-      {requestedCourse && selectableStudents.length === 0 ? (
-        <p
-          className="rounded-md bg-gray-50 p-4 text-sm text-gray-700"
-          role="status"
-        >
-          Aucun élève n’est rattaché au groupe {requestedCourse.groupName}.
-        </p>
-      ) : null}
-
-      {query.courseDate && courses.length === 0 ? (
-        <p
-          className="rounded-md bg-gray-50 p-4 text-sm text-gray-700"
-          role="status"
-        >
-          Aucune séance disponible à cette date. Les week-ends et les dates sans
-          cours ne permettent pas d’ajouter une absence.
-        </p>
-      ) : null}
-
-      {query.courseDate ? (
-        <form
-          action={createAdminAbsence}
-          className="space-y-4 rounded-md border border-gray-200 p-4"
-        >
-          <input
-            type="hidden"
-            name="courseDate"
-            value={query.courseDate ?? ''}
-          />
-          <input
-            type="hidden"
-            name="courseOccurrenceId"
-            value={requestedCourse ? getCourseId(requestedCourse) : ''}
-          />
-          <label className="block text-sm font-medium">
-            Étudiant
-            <select
-              name="studentId"
-              required
-              defaultValue=""
-              disabled={!requestedCourse || selectableStudents.length === 0}
-              className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
+          {courses.length === 0 ? (
+            <p
+              className="rounded-md bg-gray-50 p-4 text-sm text-gray-700"
+              role="status"
             >
-              <option value="">
-                {requestedCourse
-                  ? 'Sélectionner un étudiant'
-                  : 'Rechercher les élèves après le choix du créneau'}
-              </option>
-              {selectableStudents.map((student) => (
-                <option key={student.id} value={student.id}>
-                  {student.name} — {student.group}
-                </option>
-              ))}
-            </select>
-          </label>
-          {requestedCourse ? (
+              Aucune séance disponible à cette date. Les week-ends et les dates
+              sans cours ne permettent pas d’ajouter une absence.
+            </p>
+          ) : (
+            <form method="get" className="space-y-4">
+              <input type="hidden" name="step" value="students" />
+              <input
+                type="hidden"
+                name="courseDate"
+                value={query.courseDate}
+              />
+              <label className="block text-sm font-medium">
+                Créneau
+                <select
+                  name="courseOccurrenceId"
+                  required
+                  defaultValue=""
+                  className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2"
+                >
+                  <option value="">Sélectionner un créneau</option>
+                  {courses.map((course) => (
+                    <option
+                      key={getCourseId(course)}
+                      value={getCourseId(course)}
+                    >
+                      {formatCourseTime(course)} — {course.title} —{' '}
+                      {course.groupName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button type="submit">Rechercher les élèves</Button>
+            </form>
+          )}
+        </section>
+      ) : null}
+
+      {step === 'students' && requestedCourse ? (
+        <section className="space-y-4 rounded-md border border-gray-200 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm">
-              <span className="font-medium">Séance :</span>{' '}
+              <span className="font-medium">Créneau :</span>{' '}
               {formatCourseTime(requestedCourse)} — {requestedCourse.title} —{' '}
               {requestedCourse.groupName}
             </p>
-          ) : null}
-
-          <label className="block text-sm font-medium">
-            Statut initial
-            <select
-              name="status"
-              defaultValue="ABSENT"
-              className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2"
-            >
-              <option value="ABSENT">ABSENT</option>
-              <option value="RETARD">RETARD</option>
-              <option value="JUSTIFIE">JUSTIFIÉ</option>
-            </select>
-          </label>
-
-          <label className="block text-sm font-medium">
-            Texte justificatif (facultatif)
-            <textarea
-              name="note"
-              maxLength={1000}
-              className="mt-1 block min-h-24 w-full rounded-md border border-gray-300 p-2"
-            />
-          </label>
-
-          <div className="flex justify-end gap-3">
-            <Link
-              href="/admin"
-              className="flex h-10 items-center rounded-lg bg-gray-100 px-4 text-sm font-medium text-gray-700 hover:bg-gray-200"
-            >
-              Annuler
-            </Link>
-            <Button
-              type="submit"
-              disabled={!requestedCourse || selectableStudents.length === 0}
-              aria-disabled={!requestedCourse || selectableStudents.length === 0}
-            >
-              Valider le choix et ajouter l’absence
-            </Button>
+            <div className="flex gap-4">
+              <Link
+                href={changeCourseHref}
+                prefetch={false}
+                className="text-sm text-blue-700 underline"
+              >
+                Modifier le créneau
+              </Link>
+              <Link
+                href={changeDateHref}
+                prefetch={false}
+                className="text-sm text-blue-700 underline"
+              >
+                Modifier la date
+              </Link>
+            </div>
           </div>
-        </form>
+
+          {selectableStudents.length === 0 ? (
+            <p
+              className="rounded-md bg-gray-50 p-4 text-sm text-gray-700"
+              role="status"
+            >
+              Aucun élève n’est rattaché au groupe {requestedCourse.groupName}.
+            </p>
+          ) : (
+            <form
+              action={createAdminAbsence}
+              className="space-y-4 border-t border-gray-200 pt-4"
+            >
+              <input type="hidden" name="courseDate" value={query.courseDate} />
+              <input
+                type="hidden"
+                name="courseOccurrenceId"
+                value={getCourseId(requestedCourse)}
+              />
+              <label className="block text-sm font-medium">
+                Étudiant
+                <select
+                  name="studentId"
+                  required
+                  defaultValue={selectedStudentId}
+                  className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2"
+                >
+                  <option value="">Sélectionner un étudiant</option>
+                  {selectableStudents.map((student) => (
+                    <option key={student.id} value={student.id}>
+                      {student.name} — {student.group}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block text-sm font-medium">
+                Statut initial
+                <select
+                  name="status"
+                  defaultValue="ABSENT"
+                  className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2"
+                >
+                  <option value="ABSENT">ABSENT</option>
+                  <option value="RETARD">RETARD</option>
+                  <option value="JUSTIFIE">JUSTIFIÉ</option>
+                </select>
+              </label>
+
+              <label className="block text-sm font-medium">
+                Texte justificatif (facultatif)
+                <textarea
+                  name="note"
+                  maxLength={1000}
+                  className="mt-1 block min-h-24 w-full rounded-md border border-gray-300 p-2"
+                />
+              </label>
+
+              <div className="flex justify-end gap-3">
+                <Link
+                  href="/admin"
+                  prefetch={false}
+                  className="flex h-10 items-center rounded-lg bg-gray-100 px-4 text-sm font-medium text-gray-700 hover:bg-gray-200"
+                >
+                  Annuler
+                </Link>
+                <Button type="submit">
+                  Valider le choix et ajouter l’absence
+                </Button>
+              </div>
+            </form>
+          )}
+        </section>
       ) : null}
     </main>
   );
